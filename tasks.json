@@ -1,0 +1,483 @@
+{
+  "agent_instructions": {
+    "before_start": [
+      "Прочитай этот файл целиком",
+      "Выбери ОДНУ задачу со статусом pending и наивысшим приоритетом (critical > high > medium > low)",
+      "Проверь, что все dependencies этой задачи имеют статус done",
+      "Прочитай progress.md чтобы понять что уже сделано"
+    ],
+    "during_work": [
+      "Работай только над выбранной задачей",
+      "Делай коммиты после каждого логического изменения",
+      "Не трогай код, не связанный с текущей задачей"
+    ],
+    "before_finish": [
+      "Выполни ВСЕ test_steps из задачи",
+      "Меняй status на done ТОЛЬКО после успешного прохождения всех тестов",
+      "Добавь запись в progress.md в формате: [YYYY-MM-DD] TASK-XXX | done | краткое описание",
+      "ЗАПРЕЩЕНО удалять или редактировать задачи — только менять status"
+    ]
+  },
+  "stack": {
+    "bot": "aiogram 3.x",
+    "ai": "openai gpt-4o-mini (vision + text)",
+    "db": "supabase-py (PostgREST API — без SQLAlchemy и Alembic)",
+    "config": "pydantic-settings + python-dotenv",
+    "scheduler": "APScheduler",
+    "images": "Pillow"
+  },
+  "tasks": [
+    {
+      "id": "TASK-001",
+      "category": "infrastructure",
+      "priority": "critical",
+      "description": "Создать структуру папок проекта и точку входа main.py",
+      "acceptance_criteria": [
+        "Созданы все директории: app/bot/filters, app/bot/handlers, app/bot/keyboards, app/bot/middlewares, app/bot/states, app/core, app/db, app/services, app/utils",
+        "В каждой директории есть __init__.py",
+        "Создан main.py в корне проекта с async def main() и if __name__ == '__main__': asyncio.run(main())"
+      ],
+      "test_steps": [
+        "Шаг 1: запустить python main.py — должна появиться ошибка об отсутствии BOT_TOKEN, не ImportError",
+        "Шаг 2: проверить что все __init__.py существуют"
+      ],
+      "dependencies": [],
+      "status": "done"
+    },
+    {
+      "id": "TASK-002",
+      "category": "infrastructure",
+      "priority": "critical",
+      "description": "Реализовать конфигурацию (app/core/config.py), константы (app/core/constants.py), перечисления (app/core/enums.py) и исключения (app/core/exceptions.py)",
+      "acceptance_criteria": [
+        "app/core/config.py: класс Settings на pydantic-settings читает из .env: BOT_TOKEN, OPENAI_API_KEY, OPENAI_MODEL, SUPABASE_URL, SUPABASE_ANON_KEY, DEBUG, LOG_LEVEL, RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW, SUBSCRIPTION_PRICE_STARS, SUBSCRIPTION_DAYS, SUBSCRIPTION_REMINDER_DAYS",
+        "app/core/constants.py: FREE_SCAN_LIMIT=3, FREE_CHAT_LIMIT=5, FREE_CONTACTS_LIMIT=1",
+        "app/core/enums.py: Goal, Gender, Seeking, Platform, CommunicationStyle, MessageRole",
+        "app/core/exceptions.py: LimitExceededError, NotSubscribedError, ImageProcessingError, ContactNotFoundError"
+      ],
+      "test_steps": [
+        "Шаг 1: скопировать .env.example в .env, заполнить фиктивными значениями",
+        "Шаг 2: python -c \"from app.core.config import get_settings; print(get_settings().supabase_url)\" — вывод URL без ошибок",
+        "Шаг 3: python -c \"from app.core.enums import Goal; print(list(Goal))\" — все значения без ошибок",
+        "Шаг 4: python -c \"from app.core.exceptions import LimitExceededError; raise LimitExceededError('test')\" — исключение брошено"
+      ],
+      "dependencies": [
+        "TASK-001"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-003",
+      "category": "infrastructure",
+      "priority": "critical",
+      "description": "Создать таблицы в Supabase через Dashboard (или MCP) и клиент-обёртку (app/db/client.py)",
+      "acceptance_criteria": [
+        "В Supabase созданы таблицы: users, contacts, messages, payments — со всеми полями из PRD §7.1–7.4",
+        "Типы полей: BIGINT для Telegram ID, UUID для остальных PK, TIMESTAMPTZ для дат",
+        "app/db/client.py: функция get_client() возвращает инициализированный supabase.Client используя SUPABASE_URL и SUPABASE_ANON_KEY из config",
+        "RLS включён на всех таблицах (можно отключить политики на этапе разработки, но RLS должен быть active)"
+      ],
+      "test_steps": [
+        "Шаг 1: открыть Supabase Dashboard → Table Editor — видны все 4 таблицы с правильными колонками",
+        "Шаг 2: python -c \"from app.db.client import get_client; c = get_client(); print(c)\" — клиент создан без ошибок",
+        "Шаг 3: python -c \"from app.db.client import get_client; r = get_client().table('users').select('id').limit(1).execute(); print(r)\" — запрос выполнен без ошибок"
+      ],
+      "dependencies": [
+        "TASK-002"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-004",
+      "category": "infrastructure",
+      "priority": "critical",
+      "description": "Создать репозитории для работы с Supabase (app/db/repositories/)",
+      "acceptance_criteria": [
+        "app/db/repositories/user.py: UserRepository — get_by_id, upsert, decrement_scan_limit, decrement_chat_limit, set_premium, get_expiring_soon(days)",
+        "app/db/repositories/contact.py: ContactRepository — list_by_user, get_by_name, create, delete, count_by_user",
+        "app/db/repositories/message.py: MessageRepository — add_messages, get_history_by_contact",
+        "app/db/repositories/payment.py: PaymentRepository — create, get_last_by_user",
+        "Все репозитории используют get_client() из app/db/client.py",
+        "Все методы синхронные (supabase-py использует httpx под капотом)"
+      ],
+      "test_steps": [
+        "Шаг 1: python -c \"from app.db.repositories.user import UserRepository; print('OK')\" — импорт без ошибок",
+        "Шаг 2: вручную вызвать UserRepository.upsert({'id': 123456789, 'username': 'test'}) — запись появилась в Supabase Dashboard",
+        "Шаг 3: вызвать UserRepository.get_by_id(123456789) — возвращает ту же запись",
+        "Шаг 4: вызвать UserRepository.decrement_scan_limit(123456789) — free_profile_scans уменьшился на 1"
+      ],
+      "dependencies": [
+        "TASK-003"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-005",
+      "category": "infrastructure",
+      "priority": "high",
+      "description": "Настроить middleware: инъекция пользователя и rate limiting (app/bot/middlewares/)",
+      "acceptance_criteria": [
+        "app/bot/middlewares/user.py: BaseMiddleware — при каждом апдейте делает upsert пользователя через UserRepository, добавляет user dict в data['user']",
+        "app/bot/middlewares/rate_limit.py: sliding window counter в памяти (dict), при превышении RATE_LIMIT_REQUESTS за RATE_LIMIT_WINDOW секунд — отвечает сообщением и не пропускает хендлер",
+        "Middleware подключены в правильном порядке: user → rate_limit"
+      ],
+      "test_steps": [
+        "Шаг 1: запустить бота, отправить /start — в БД появилась запись пользователя",
+        "Шаг 2: отправить 11 сообщений за 60 секунд — на 11-м получить сообщение о rate limit",
+        "Шаг 3: подождать 60 секунд — следующее сообщение проходит нормально"
+      ],
+      "dependencies": [
+        "TASK-004"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-006",
+      "category": "infrastructure",
+      "priority": "high",
+      "description": "Настроить утилиты логирования и обработки изображений (app/utils/)",
+      "acceptance_criteria": [
+        "app/utils/logging.py: configure_logging(level) — stdlib logging, в логах только user_id и тип действия, без текстов сообщений",
+        "app/utils/image.py: validate_image(bytes) — только JPEG/PNG, макс 20MB, бросает ImageProcessingError если не валидно; compress_for_api(bytes) — сжимает через Pillow если > 4MB; image_to_base64(bytes) → str",
+        "app/utils/text.py: format_variants(list[str]) → нумерованная строка; escape_markdown(str) → str"
+      ],
+      "test_steps": [
+        "Шаг 1: передать невалидный файл в validate_image — получить ImageProcessingError",
+        "Шаг 2: передать реальный JPEG в image_to_base64 — получить непустую строку base64",
+        "Шаг 3: python -c \"from app.utils.text import format_variants; print(format_variants(['а','б','в']))\" — нумерованный список"
+      ],
+      "dependencies": [
+        "TASK-002"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-007",
+      "category": "functional",
+      "priority": "critical",
+      "description": "Реализовать онбординг — FSM-wizard из 7 шагов (app/bot/handlers/onboarding.py, app/bot/states/onboarding.py, app/bot/keyboards/onboarding.py, app/bot/filters/onboarding.py)",
+      "acceptance_criteria": [
+        "OnboardingStates: 7 состояний (goal, gender, seeking, age, platform, style, interests)",
+        "Шаги 1,2,3,5,6 — inline-кнопки с вариантами из PRD; шаги 4,7 — текстовый ввод",
+        "Возраст: целое число от 16 до 100 — иначе повторный запрос",
+        "Интересы: максимум 500 символов",
+        "После 7-го шага: onboarding_completed=true сохраняется в БД через UserRepository.upsert()",
+        "OnboardingCompleteFilter блокирует /scan, /chat, /contacts пока онбординг не пройден, отправляет подсказку"
+      ],
+      "test_steps": [
+        "Шаг 1: /start новым пользователем — получить вопрос о цели с inline-кнопками",
+        "Шаг 2: последовательно пройти все 7 шагов — каждый шаг задаёт правильный вопрос",
+        "Шаг 3: ввести возраст '200' — повторный запрос; ввести '25' — переход дальше",
+        "Шаг 4: после 7-го шага — приветственное сообщение, в Supabase onboarding_completed=true",
+        "Шаг 5: /scan до онбординга — сообщение с просьбой сначала пройти онбординг",
+        "Шаг 6: /start повторно пройденным пользователем — онбординг не запускается"
+      ],
+      "dependencies": [
+        "TASK-005"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-008",
+      "category": "functional",
+      "priority": "critical",
+      "description": "Реализовать AI-сервис: интеграция OpenAI GPT-4o mini с vision (app/services/ai.py)",
+      "acceptance_criteria": [
+        "AIService.extract_profile_from_image(base64, user_context) → dict с полями: name, age, interests, description",
+        "AIService.generate_openers(user_context, profile_data, count) → list[str] — 2 или 3 варианта в зависимости от is_premium",
+        "AIService.extract_chat_from_image(base64) → list[dict] с полями role и content",
+        "AIService.generate_replies(user_context, history, count) → list[str] — 2 или 3 варианта",
+        "Все промпты на русском, учитывают user_context (цель, стиль, интересы, платформа)",
+        "Таймаут 30 секунд, при ошибке — ImageProcessingError с понятным сообщением",
+        "Изображения не сохраняются — только in-memory base64"
+      ],
+      "test_steps": [
+        "Шаг 1: python -c \"from app.services.ai import AIService\" — импорт без ошибок",
+        "Шаг 2: вызвать generate_openers с тестовыми данными — список из 2-3 непустых строк",
+        "Шаг 3: вызвать с реальным base64 скриншота — получить осмысленный результат на русском",
+        "Шаг 4: проверить что после вызова нет временных файлов на диске"
+      ],
+      "dependencies": [
+        "TASK-006"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-009",
+      "category": "functional",
+      "priority": "critical",
+      "description": "Реализовать ScanService и handler /scan (app/services/scan.py, app/bot/handlers/scan.py, app/bot/keyboards/scan.py)",
+      "acceptance_criteria": [
+        "ScanService.process(user, image_bytes) → list[str]: проверяет лимит → вызывает AIService → декрементирует счётчик → возвращает варианты",
+        "При исчерпании лимита бросает LimitExceededError",
+        "Handler /scan: ожидает фото, отправляет typing action + 'Анализирую...', возвращает пронумерованные варианты",
+        "Inline-кнопка 'Сгенерировать ещё' — повторная генерация с тем же изображением",
+        "После результатов показывает счётчик оставшихся запросов",
+        "При исчерпании лимита — мягкое предложение подписки с кнопкой /subscribe",
+        "Принимает только image/*, на документы и текст — дружелюбная ошибка"
+      ],
+      "test_steps": [
+        "Шаг 1: /scan → отправить скриншот анкеты → получить 2-3 варианта",
+        "Шаг 2: нажать 'Сгенерировать ещё' — новые варианты",
+        "Шаг 3: в сообщении виден счётчик оставшихся запросов",
+        "Шаг 4: исчерпать 3 бесплатных запроса — предложение подписки",
+        "Шаг 5: отправить документ вместо фото — дружелюбная ошибка"
+      ],
+      "dependencies": [
+        "TASK-007",
+        "TASK-008"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-010",
+      "category": "functional",
+      "priority": "critical",
+      "description": "Реализовать ContactService (app/services/contact.py)",
+      "acceptance_criteria": [
+        "ContactService.resolve_or_create(user_id, name) → dict: находит контакт по имени или создаёт новый",
+        "При создании нового контакта бесплатным пользователем с уже 1 контактом — LimitExceededError с предложением подписки",
+        "ContactService.list_contacts(user_id) → list[dict]",
+        "ContactService.clear_contact(user_id, name) → удаляет все messages контакта через MessageRepository, обновляет last_activity",
+        "ContactService.delete_contact(user_id, name) → полное удаление контакта и его messages"
+      ],
+      "test_steps": [
+        "Шаг 1: resolve_or_create для нового контакта — запись появилась в Supabase",
+        "Шаг 2: resolve_or_create для того же имени — возвращает существующий контакт",
+        "Шаг 3: второй контакт бесплатного пользователя — LimitExceededError",
+        "Шаг 4: clear_contact — messages удалены, контакт остался в таблице"
+      ],
+      "dependencies": [
+        "TASK-004"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-011",
+      "category": "functional",
+      "priority": "critical",
+      "description": "Реализовать ChatService и handler /chat (app/services/chat.py, app/bot/handlers/chat.py, app/bot/keyboards/chat.py, app/bot/states/chat.py)",
+      "acceptance_criteria": [
+        "ChatService.process(user, contact, image_bytes) → list[str]: проверяет лимит → извлекает текст → загружает историю → сохраняет новые сообщения → генерирует ответы",
+        "Handler /chat: FSM — шаг 1: спрашивает имя контакта (или показывает список существующих inline-кнопками), шаг 2: ожидает фото",
+        "Inline-кнопки выбора стиля: игривый / серьёзный / вопрос — перегенерация с указанным стилем",
+        "Показывает счётчик оставшихся запросов",
+        "При исчерпании 5 запросов — мягкое предложение подписки"
+      ],
+      "test_steps": [
+        "Шаг 1: /chat → ввести имя → отправить скриншот переписки → получить 2-3 варианта ответа",
+        "Шаг 2: повторный /chat с тем же именем → новый скриншот → история учтена в ответе",
+        "Шаг 3: нажать 'игривый' — перегенерация в игривом стиле",
+        "Шаг 4: исчерпать 5 запросов — предложение подписки",
+        "Шаг 5: /chat с существующим контактом — отображается список контактов для выбора"
+      ],
+      "dependencies": [
+        "TASK-010",
+        "TASK-008"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-012",
+      "category": "ui",
+      "priority": "high",
+      "description": "Реализовать handlers /contacts и /clear (app/bot/handlers/contacts.py, app/bot/keyboards/contacts.py)",
+      "acceptance_criteria": [
+        "/contacts — список контактов с датой last_activity, каждый контакт кликабелен (inline-кнопка показывает количество сообщений в истории)",
+        "/clear [имя] — запрос подтверждения (inline Да/Нет), очищает историю переписки",
+        "Если контактов нет — сообщение с подсказкой как начать",
+        "Имя контакта — аргумент команды; если не указан — бот просит написать имя"
+      ],
+      "test_steps": [
+        "Шаг 1: /contacts при пустом списке — сообщение 'нет переписок'",
+        "Шаг 2: /contacts при наличии контактов — список с именами и датами",
+        "Шаг 3: /clear Маша → нажать Да — история удалена, сообщение об успехе",
+        "Шаг 4: /clear НесуществующийКонтакт — ContactNotFoundError с дружелюбным сообщением"
+      ],
+      "dependencies": [
+        "TASK-011"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-013",
+      "category": "ui",
+      "priority": "high",
+      "description": "Реализовать handler /profile — просмотр и редактирование профиля (app/bot/handlers/profile.py)",
+      "acceptance_criteria": [
+        "/profile выводит все поля профиля в читаемом формате на русском",
+        "Inline-кнопка 'Редактировать' перезапускает онбординг-wizard (полная перезапись всех полей)",
+        "После редактирования профиль обновляется в Supabase через UserRepository.upsert()"
+      ],
+      "test_steps": [
+        "Шаг 1: /profile — вывод всех полей: цель, пол, ищу, возраст, платформа, стиль, интересы",
+        "Шаг 2: нажать 'Редактировать' — wizard запускается заново",
+        "Шаг 3: изменить стиль общения, завершить wizard — /profile показывает новое значение"
+      ],
+      "dependencies": [
+        "TASK-007"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-014",
+      "category": "functional",
+      "priority": "high",
+      "description": "Реализовать систему подписки Telegram Stars: SubscriptionService + handlers /subscribe, /status, pre_checkout, successful_payment (app/services/subscription.py, app/bot/handlers/subscription.py, app/bot/handlers/payment.py, app/bot/keyboards/subscription.py)",
+      "acceptance_criteria": [
+        "SubscriptionService.create_invoice(bot, user_id) — отправляет Stars invoice: 200 Stars, заголовок и описание на русском",
+        "SubscriptionService.activate(user_id, telegram_payment_id, stars_amount) — is_premium=True, premium_until=now+30дней, запись в payments",
+        "Handler pre_checkout_query — всегда отвечает ok",
+        "Handler successful_payment — вызывает activate(), отправляет сообщение об активации с датой истечения",
+        "/subscribe — описание Premium-плана (таблица из PRD §5.1), цена, кнопка 'Оформить за 200 Stars'",
+        "/status — бесплатный: остатки запросов; premium: 'Premium до [дата]'"
+      ],
+      "test_steps": [
+        "Шаг 1: /subscribe — описание плана и кнопка",
+        "Шаг 2: нажать кнопку — появился Telegram Stars invoice",
+        "Шаг 3: (тест) оплатить — сообщение об активации, is_premium=true в Supabase",
+        "Шаг 4: /status после оплаты — 'Premium до [дата]'",
+        "Шаг 5: /status без подписки — остатки бесплатных запросов"
+      ],
+      "dependencies": [
+        "TASK-004"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-015",
+      "category": "functional",
+      "priority": "high",
+      "description": "Реализовать планировщик напоминаний об истечении подписки (app/services/scheduler.py)",
+      "acceptance_criteria": [
+        "APScheduler job запускается раз в день в 10:00 UTC",
+        "Находит пользователей у которых premium_until между now() и now()+SUBSCRIPTION_REMINDER_DAYS через UserRepository.get_expiring_soon()",
+        "Отправляет сообщение-напоминание с кнопкой 'Продлить подписку'",
+        "Повторные напоминания не отправляются (добавить поле reminder_sent в users или проверять диапазон одного дня)",
+        "Scheduler стартует в main.py вместе с ботом"
+      ],
+      "test_steps": [
+        "Шаг 1: создать пользователя с premium_until = now + 2 дня в Supabase",
+        "Шаг 2: вручную вызвать job-функцию — пользователь получил напоминание",
+        "Шаг 3: повторный вызов — повторное сообщение не отправлено",
+        "Шаг 4: python main.py — в логах 'Scheduler started'"
+      ],
+      "dependencies": [
+        "TASK-014"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-016",
+      "category": "ui",
+      "priority": "medium",
+      "description": "Реализовать handler /help и fallback для неизвестных команд (app/bot/handlers/common.py)",
+      "acceptance_criteria": [
+        "/help выводит список всех 9 команд с кратким описанием на русском",
+        "Неизвестная команда или текст вне FSM-контекста — дружелюбный ответ с подсказкой написать /help",
+        "Все сообщения об ошибках LimitExceededError, ImageProcessingError — перехватываются и выводятся пользователю без технических деталей"
+      ],
+      "test_steps": [
+        "Шаг 1: /help — список всех команд",
+        "Шаг 2: написать случайный текст вне FSM — подсказка про /help",
+        "Шаг 3: /несуществующаякоманда — дружелюбный ответ"
+      ],
+      "dependencies": [
+        "TASK-005"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-017",
+      "category": "infrastructure",
+      "priority": "medium",
+      "description": "Создать bot/setup.py — регистрация всех роутеров и middleware, финальная сборка main.py",
+      "acceptance_criteria": [
+        "setup_dispatcher(dp) регистрирует middleware в порядке: user → rate_limit",
+        "Все роутеры из handlers/ подключены к dp",
+        "main.py: bootstrap — get_settings() → configure_logging() → Bot() → Dispatcher() → setup_dispatcher() → scheduler.start() → dp.start_polling()",
+        "python main.py с валидным BOT_TOKEN — бот запускается, в логах 'Bot started'"
+      ],
+      "test_steps": [
+        "Шаг 1: python main.py — бот запускается без ошибок",
+        "Шаг 2: отправить /start — бот отвечает",
+        "Шаг 3: все 9 команд из PRD работают без 'unknown command'"
+      ],
+      "dependencies": [
+        "TASK-016",
+        "TASK-013",
+        "TASK-012",
+        "TASK-015"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-018",
+      "category": "security",
+      "priority": "high",
+      "description": "Добавить валидацию входных данных и RLS политики в Supabase",
+      "acceptance_criteria": [
+        "validate_image(): только JPEG/PNG, макс 20MB, мин разрешение 100x100 — ImageProcessingError иначе",
+        "Возраст при онбординге: целое 16-100 — повторный запрос иначе",
+        "Имя контакта: непустое, макс 255 символов",
+        "Интересы: макс 500 символов",
+        "RLS политики в Supabase: пользователь видит только свои строки во всех таблицах (auth.uid() = user_id или id = auth.uid())"
+      ],
+      "test_steps": [
+        "Шаг 1: отправить PDF как фото → ошибка формата",
+        "Шаг 2: возраст '200' → повторный запрос",
+        "Шаг 3: пустое имя контакта → ошибка",
+        "Шаг 4: в Supabase Dashboard → Authentication → Policies — видны политики на всех таблицах"
+      ],
+      "dependencies": [
+        "TASK-007",
+        "TASK-006"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-019",
+      "category": "infrastructure",
+      "priority": "low",
+      "description": "Создать Dockerfile и docker-compose.yml для деплоя (deploy/)",
+      "acceptance_criteria": [
+        "Dockerfile: python:3.12-slim, устанавливает requirements.txt, запускает python main.py",
+        "deploy/docker-compose.yml: сервис bot с env_file: .env",
+        "deploy/dating-coach-bot.service: systemd unit для запуска без Docker",
+        "docker build . завершается без ошибок"
+      ],
+      "test_steps": [
+        "Шаг 1: docker build -t dating-coach-bot . — успешная сборка",
+        "Шаг 2: docker run --env-file .env dating-coach-bot — бот запускается",
+        "Шаг 3: docker-compose -f deploy/docker-compose.yml up — бот запускается"
+      ],
+      "dependencies": [
+        "TASK-017"
+      ],
+      "status": "done"
+    },
+    {
+      "id": "TASK-020",
+      "category": "infrastructure",
+      "priority": "low",
+      "description": "Написать unit-тесты для сервисов (tests/unit/)",
+      "acceptance_criteria": [
+        "tests/unit/test_scan_service.py: тест успешного сканирования, тест превышения лимита, тест premium",
+        "tests/unit/test_chat_service.py: тест с историей, без истории, лимит контактов",
+        "tests/unit/test_subscription_service.py: тест активации, тест истечения",
+        "tests/unit/test_image_utils.py: тест валидации форматов, тест сжатия",
+        "Все тесты используют pytest-mock для AIService и репозиториев",
+        "pytest tests/unit/ — все зелёные"
+      ],
+      "test_steps": [
+        "Шаг 1: pytest tests/unit/ -v — все тесты зелёные",
+        "Шаг 2: pytest tests/unit/ --tb=short — нет падений"
+      ],
+      "dependencies": [
+        "TASK-011",
+        "TASK-014"
+      ],
+      "status": "done"
+    }
+  ]
+}
