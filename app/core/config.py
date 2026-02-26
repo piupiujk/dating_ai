@@ -13,9 +13,13 @@ class Settings(BaseSettings):
     # Telegram
     bot_token: str
 
-    # OpenAI
-    openai_api_key: str
-    openai_model: str = "gpt-4o-mini"
+    # Gemini (не используется)
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.0-flash"
+
+    # OpenRouter
+    open_router: str = ""
+    openrouter_model: str = "google/gemini-2.0-flash-exp:free"
 
     # Supabase
     supabase_url: str
